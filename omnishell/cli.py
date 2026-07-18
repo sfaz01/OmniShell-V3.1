@@ -302,8 +302,14 @@ def main():
     distro_name, pkg_manager = detect_system_info()
     memory = ConversationMemory()
 
-    # Single command mode
+    # Single command mode or special commands
     if args.query:
+        if args.query.lower() == "web":
+            web_script = os.path.join(os.path.dirname(__file__), "web.py")
+            console.print("[bold cyan]🚀 Starting OmniShell Web Dashboard...[/]")
+            os.system(f"streamlit run {web_script}")
+            return
+
         process_request(llm, args.query, args.mode, distro_name, pkg_manager, provider, memory, args.dry_run)
         return
 
