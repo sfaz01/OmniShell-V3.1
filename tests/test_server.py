@@ -198,10 +198,9 @@ def test_processor_use_does_not_depend_on_the_thread(make):
     from concurrent.futures import ThreadPoolExecutor
 
     metrics = make().dashboard.metrics
-    deadline = time.time() + 0.6
-    while time.time() < deadline:  # keep one core busy
-        pass
-    first = metrics.overview()["cpu"]
+    first, deadline = 0.0, time.time() + 10
+    while first == 0 and time.time() < deadline:  # keeps a core busy until it shows
+        first = metrics.overview()["cpu"]
     with ThreadPoolExecutor(1) as pool:
         assert pool.submit(metrics.overview).result()["cpu"] > 0
     assert 0 < first <= 100

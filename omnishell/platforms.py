@@ -146,6 +146,12 @@ def _windows_name() -> str:
     return f"Windows {release} {edition}".strip() if "Server" not in release else f"Windows {release}"
 
 
+def _installed(tool: str) -> bool:
+    path = shutil.which(tool)
+    # Windows ships fake `python` commands that only open the Microsoft Store.
+    return bool(path) and not (tool.startswith("python") and "WindowsApps" in str(path))
+
+
 def detect(shell_preference: str = "auto") -> Platform:
     if sys.platform == "win32":
         system, name = "windows", _windows_name()
@@ -168,6 +174,6 @@ def detect(shell_preference: str = "auto") -> Platform:
         shell_path=shell_path,
         package_manager=manager,
         package_managers=managers,
-        tools=tuple(t for t in TOOLS if shutil.which(t)),
+        tools=tuple(t for t in TOOLS if _installed(t)),
         is_admin=_is_admin(),
     )

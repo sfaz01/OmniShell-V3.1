@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging()
     try:
         return _dispatch(argv)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):  # Ctrl+C, or Ctrl+D at a question
         print()
         return 130
     except BrokenPipeError:  # `omni history | head`
