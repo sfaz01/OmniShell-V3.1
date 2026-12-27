@@ -10,9 +10,10 @@ import urllib.request
 
 
 def main(app: str) -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
     app = os.path.abspath(app)
     home = tempfile.mkdtemp(prefix="omnishell-smoke-")
-    env = {**os.environ, "OMNISHELL_HOME": home, "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "OMNISHELL_HOME": home}
 
     def omni(*args: str) -> str:
         done = subprocess.run([app, *args], env=env, capture_output=True, encoding="utf-8", timeout=90)

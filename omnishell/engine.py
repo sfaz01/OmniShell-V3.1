@@ -124,9 +124,9 @@ class Engine:
     def remember_run(self, memory: ConversationMemory, command: str, exit_code: int, output: str) -> None:
         memory.add_result(redact(command), exit_code, redact(plain_text(output)))
 
-    def step(self, command: str, explanation: str = "") -> Event:
+    def step(self, command: str, explanation: str = "", cwd: str = "") -> Event:
         """Describe a command, with the safety verdict for the current mode."""
-        assessment = assess(command, self.platform.family)
+        assessment = assess(command, self.platform.family, cwd)
         return {
             "command": command,
             "explanation": explanation,
@@ -175,5 +175,5 @@ class Engine:
         memory.add_user(redact(remembered))
         memory.add_assistant(json.dumps(reply, ensure_ascii=False))
         if reply["type"] == "plan":
-            reply["steps"] = [self.step(s["command"], s["explanation"]) for s in reply["steps"]]
+            reply["steps"] = [self.step(s["command"], s["explanation"], cwd) for s in reply["steps"]]
         yield reply

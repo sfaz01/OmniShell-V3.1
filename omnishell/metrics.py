@@ -50,7 +50,21 @@ class Metrics:
         self._processes: dict[int, psutil.Process] = {}
         self._net = psutil.net_io_counters()
         self._net_time = time.monotonic()
-        psutil.cpu_percent()
+        self._cpu_times = psutil.cpu_times()
+        self._cpu = 0.0
+
+    def _cpu_percent(self) -> float:
+        # psutil.cpu_percent() remembers its last reading per thread and returns 0 in a new
+        # one. Web requests move between threads, so compare the counters here.
+        now = psutil.cpu_times()
+        spent = {name: max(0.0, getattr(now, name) - getattr(self._cpu_times, name)) for name in now._fields}
+        # Linux counts guest time inside user time as well.
+        total = sum(v for name, v in spent.items() if not name.startswith("guest"))
+        if total >= 0.1:  # less is too short to measure; repeat the last figure
+            idle = spent["idle"] + spent.get("iowait", 0.0)
+            self._cpu = round(100 * (total - idle) / total, 1)
+            self._cpu_times = now
+        return self._cpu
 
     def overview(self) -> dict[str, Any]:
         with self._lock:
@@ -67,7 +81,7 @@ class Metrics:
             except (AttributeError, OSError):
                 battery = None
             return {
-                "cpu": psutil.cpu_percent(),
+                "cpu": self._cpu_percent(),
                 "cores": psutil.cpu_count(),
                 "memory": {"total": memory.total, "used": memory.total - memory.available, "percent": memory.percent},
                 "disks": _disks(),

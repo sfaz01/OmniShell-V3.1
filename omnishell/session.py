@@ -71,7 +71,7 @@ class Session:
 
     def run_direct(self, command: str, query: str = "") -> int:
         """Run a command the user wrote or saved. Only destructive ones need a second look."""
-        step = self.engine.step(command)
+        step = self.engine.step(command, cwd=self.cwd)
         if step["decision"] == "confirm":
             step["decision"] = "run"
         if step["decision"] == "block" or step["decision"] == "confirm_danger":
@@ -108,6 +108,8 @@ class Session:
         while queue:
             step = queue.popleft()
             number += 1
+            if not shown:  # an earlier step may have changed the folder
+                step = self.engine.step(step["command"], step["explanation"], self.cwd)
             step = self._review(step, number, total, query, shown)
             shown = False
             if step is None:
@@ -195,7 +197,7 @@ class Session:
             elif choice == "edit":
                 edited = self._edit(step["command"])
                 if edited != step["command"]:
-                    step = self.engine.step(edited, "Edited by you.")
+                    step = self.engine.step(edited, "Edited by you.", self.cwd)
             elif choice == "save":
                 self._save_snippet(step["command"], query)
                 shown = True

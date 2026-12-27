@@ -265,7 +265,9 @@ def post_explain(app: Dashboard, request: Request, body: dict) -> Any:
 
 
 def post_assess(app: Dashboard, request: Request, body: dict) -> Any:
-    return app.engine.step(_text(body, "command"))
+    conversation = body.get("conversation")
+    cwd = app.conversation(conversation).cwd if isinstance(conversation, str) and conversation else ""
+    return app.engine.step(_text(body, "command"), cwd=cwd)
 
 
 def delete_conversation(app: Dashboard, request: Request, body: dict) -> Any:
@@ -277,7 +279,7 @@ def post_run(app: Dashboard, request: Request, body: dict) -> Any:
     command = _text(body, "command")
     query = _text(body, "query", required=False) or command
     conversation = app.conversation(_text(body, "conversation", limit=100))
-    decision = app.engine.step(command)
+    decision = app.engine.step(command, cwd=conversation.cwd)
     if decision["decision"] == "block":
         raise ApiError(403, "OmniShell will not run this command.", **decision["assessment"])
     if decision["decision"] == "confirm_danger" and body.get("confirmed") is not True:
@@ -286,7 +288,10 @@ def post_run(app: Dashboard, request: Request, body: dict) -> Any:
         conversation.cwd = str(Path.home())
     settings = app.config.settings
     mode, provider, keep_output = settings.mode, settings.provider, settings.history_output
-    run = Run(command, app.platform, conversation.cwd)
+    try:
+        run = Run(command, app.platform, conversation.cwd)
+    except (OSError, ValueError) as exc:
+        raise ApiError(500, f"The command could not be started: {exc}") from None
     app.add_run(run)
 
     def record() -> None:

@@ -192,3 +192,16 @@ def test_bad_requests(make, content):
 def test_metrics(make):
     data = make().get("/api/metrics").json()
     assert data["memory"]["total"] > 0 and data["disks"] and data["processes"]
+
+
+def test_processor_use_does_not_depend_on_the_thread(make):
+    from concurrent.futures import ThreadPoolExecutor
+
+    metrics = make().dashboard.metrics
+    deadline = time.time() + 0.6
+    while time.time() < deadline:  # keep one core busy
+        pass
+    first = metrics.overview()["cpu"]
+    with ThreadPoolExecutor(1) as pool:
+        assert pool.submit(metrics.overview).result()["cpu"] > 0
+    assert 0 < first <= 100

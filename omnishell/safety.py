@@ -337,7 +337,9 @@ def _unwrap(words: list[str]) -> tuple[list[str], bool]:
 
 
 class _Collector:
-    def __init__(self) -> None:
+    def __init__(self, folder: str = "") -> None:
+        self.folder = folder
+        """Where the command runs, updated by `cd`, so relative paths can be judged."""
         self.risk = Risk.NORMAL
         self.reasons: list[str] = []
         self.elevated = False
@@ -346,6 +348,11 @@ class _Collector:
         self.risk = max(self.risk, risk)
         if reason not in self.reasons:
             self.reasons.append(reason)
+
+    def resolve(self, path: str) -> str:
+        if not self.folder or re.match(r"^([/\\~$%]|[A-Za-z]:)", path):
+            return path
+        return f"{self.folder}/{path}"
 
 
 def _short_flags(args: list[str]) -> str:
@@ -367,7 +374,7 @@ def _check_delete(name: str, args: list[str], out: _Collector) -> None:
         out.add(Risk.BLOCKED, "Tries to delete the root filesystem")
     if recursive or any("*" in t for t in targets):
         for target in targets:
-            if _is_critical_path(target):
+            if _is_critical_path(out.resolve(target)):
                 out.add(Risk.BLOCKED, f"Would delete a critical location: {target}")
                 return
     if recursive:
@@ -430,6 +437,20 @@ def _check_command(words: list[str], family: str, out: _Collector, depth: int) -
                 if arg in ("-exec", "-execdir", "-ok", "-okdir"):
                     _check_command(args[i + 1 :], family, out, depth + 1)
 
+    if name in ("cd", "chdir", "pushd", "set-location", "sl"):
+        target = next((a for a in args if not a.startswith("-")), "~")
+        out.folder = out.resolve(target)
+    elif re.fullmatch(r"python[\d.]*|perl|ruby|node|php|awk|gawk", name):
+        code = " ".join(args)
+        if name.endswith("awk") or any(re.fullmatch(r"-[a-zA-Z]*[cer]|--eval", a) for a in args):
+            if re.search(r"rmtree|unlink|rmdir|\bremove|rmSync|system\s*\(|exec\w*\s*\(|spawn|subprocess|popen", code):
+                out.add(Risk.DANGER, "Runs a script that deletes files or starts other programs")
+            elif not name.endswith("awk"):
+                out.add(Risk.CAUTION, "Runs a script that OmniShell cannot check")
+    elif name in ("tee", "tee-object", "set-content", "add-content", "out-file", "sc", "ac"):
+        for arg in args:
+            _check_redirect(arg, out)
+
     if name in RECURSIVE_DELETERS:
         _check_delete(name, args, out)
     elif name == "find" and "-delete" in args:
@@ -439,7 +460,7 @@ def _check_command(words: list[str], family: str, out: _Collector, depth: int) -
                 break
             roots.append(arg)
         narrowed = any(a in ("-name", "-iname", "-path", "-mtime", "-regex", "-size") for a in args)
-        if any(_is_critical_path(r) for r in roots) and not narrowed:
+        if any(_is_critical_path(out.resolve(r)) for r in roots or ["."]) and not narrowed:
             out.add(Risk.BLOCKED, "Would delete a critical location")
         out.add(Risk.DANGER, "Deletes every file that find matches")
     elif name in ("shred", "srm"):
@@ -720,9 +741,12 @@ def _command_is_read_only(words: list[str], allowed: dict[str, set[str] | None])
 # --------------------------------------------------------------------------------------
 
 
-def assess(command: str, family: str = "posix") -> Assessment:
-    """Classify ``command`` for a shell family: "posix" or "powershell"."""
-    out = _Collector()
+def assess(command: str, family: str = "posix", folder: str = "") -> Assessment:
+    """Classify ``command`` for a shell family, "posix" or "powershell".
+
+    ``folder`` is where it would run: `rm -rf *` is one thing in a project and another in /.
+    """
+    out = _Collector(folder)
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]", command):
         # What the user reviews on screen must be what runs.
         out.add(Risk.BLOCKED, "Contains hidden control characters")
@@ -730,7 +754,7 @@ def assess(command: str, family: str = "posix") -> Assessment:
         out.add(Risk.BLOCKED, "Fork bomb: would freeze the computer")
     _scan(command, family, out)
     if out.risk == Risk.BLOCKED:
-        logger.warning("Blocked command: %s (%s)", command, "; ".join(out.reasons))
+        logger.warning("Blocked a command: %s", "; ".join(out.reasons))
     read_only = out.risk == Risk.NORMAL and _is_read_only(command, family)
     return Assessment(
         risk=Risk.SAFE if read_only else out.risk,

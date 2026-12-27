@@ -74,7 +74,7 @@ In every mode:
 - **Recognised passwords, keys and tokens are masked** before text goes to the provider or into history.
 - **The dashboard listens only on your own computer** and needs a secret link that changes at every start.
 
-This guards against mistakes. It is not a sandbox, and masking works by pattern, so read commands before you approve them.
+This guards against mistakes. It is not a sandbox, and masking works by pattern, so read commands before you approve them. Avoid god mode when the AI is reading files or output you do not trust, because text in them can try to steer it.
 
 Settings, keys and history are in `~/.config/omnishell`, or `%APPDATA%\OmniShell` on Windows. History from version 3 carries over.
 

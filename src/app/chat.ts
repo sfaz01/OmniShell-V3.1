@@ -109,7 +109,7 @@ export class Chat {
   async direct(command: string, query = '', review = false) {
     if (!command) return
     try {
-      const step = await api<ProposedStep>('POST', '/assess', { command })
+      const step = await api<ProposedStep>('POST', '/assess', { command, conversation: this.conversation })
       this.offer(step, query, review)
     } catch (error) {
       this.add({ kind: 'error', text: message(error) })
@@ -179,7 +179,12 @@ export class Chat {
       this.patchStep(planId, stepId, { runId: id })
       await this.follow(planId, stepId, id, output)
     } catch (error) {
-      this.patchStep(planId, stepId, { status: 'failed', error: message(error) })
+      if (error instanceof ApiError && error.status === 409) {
+        // An earlier step changed the folder, and there this command is dangerous.
+        this.patchStep(planId, stepId, { status: 'waiting', decision: 'confirm_danger', confirming: true, output: null })
+      } else {
+        this.patchStep(planId, stepId, { status: 'failed', error: message(error) })
+      }
       return
     }
 
@@ -274,7 +279,10 @@ export class Chat {
   async edit(planId: string, stepId: string, command: string) {
     const step = this.plan(planId)?.steps.find((s) => s.id === stepId)
     if (!step || !command.trim() || command.trim() === step.command) return
-    const checked = await api<ProposedStep>('POST', '/assess', { command: command.trim() })
+    const checked = await api<ProposedStep>('POST', '/assess', {
+      command: command.trim(),
+      conversation: this.conversation,
+    })
     this.patchStep(planId, stepId, { ...checked, explanation: '', confirming: false, error: undefined })
   }
 
