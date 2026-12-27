@@ -1,9 +1,8 @@
-name: Deploy Website to GitHub Pages
+# Publishes the landing page. Start it from the Actions tab, after turning on
+# Settings > Pages > Source: GitHub Actions.
+name: Deploy landing page
 
 on:
-  push:
-    branches: ["main"]
-    paths: ["website/**"]
   workflow_dispatch:
 
 permissions:
@@ -12,27 +11,26 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: pages
 
 jobs:
   deploy:
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          path: './website'
-
-      - name: Deploy to GitHub Pages
-        id: deployment
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:site
+      - run: mv dist/site/site.html dist/site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/site
+      - id: deployment
         uses: actions/deploy-pages@v4

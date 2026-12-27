@@ -1,358 +1,151 @@
-"""
-OmniShell CLI — Rich-powered interactive terminal interface.
-"""
+"""Command-line entry point."""
 
-import os
-import sys
+from __future__ import annotations
+
 import argparse
 import logging
-
-from dotenv import load_dotenv
-from rich.console import Console
-from rich.panel import Panel
-from rich.text import Text
-from rich.table import Table
-from rich.prompt import Prompt
-from rich.spinner import Spinner
-from rich.live import Live
-from rich.syntax import Syntax
-from rich.markdown import Markdown
-from rich import box
-from langchain_core.messages import SystemMessage, HumanMessage
+import os
+import sys
 
 from omnishell import __version__
-from omnishell.core import detect_system_info, execute_command, setup_logging
-from omnishell.llm import get_llm, invoke_llm, PROVIDERS, DEFAULT_MODELS
-from omnishell.prompts import (
-    get_system_prompt,
-    get_diagnostic_prompt,
-    get_fix_prompt,
-    get_explain_prompt,
-    EXPLAIN_SYSTEM,
-)
-from omnishell.safety import is_blocked, needs_sudo_warning, sanitize_command
-from omnishell.history import save_command, get_history, clear_history, get_history_stats
-from omnishell.memory import ConversationMemory
+from omnishell.config import MODES, Config, setup_logging
 
-console = Console()
 logger = logging.getLogger(__name__)
 
+HELP = """\
+examples:
+  omni                                 start a conversation
+  omni how much disk space do I have   ask one thing and exit
+  cat error.log | omni what broke      ask about the output of another program
+  omni --dry-run set up a python venv  see the commands without running them
 
-def print_banner(distro_name: str, pkg_manager: str, mode: str, provider: str):
-    """Print the startup banner with system info."""
-    banner_text = Text()
-    banner_text.append("🧠 OmniShell", style="bold magenta")
-    banner_text.append(f" v{__version__}", style="dim")
-    
-    info_table = Table(show_header=False, box=None, padding=(0, 2))
-    info_table.add_column(style="bold cyan")
-    info_table.add_column(style="white")
-    info_table.add_row("System", distro_name)
-    info_table.add_row("Package Manager", pkg_manager)
-    info_table.add_row("Mode", f"[bold {'red' if mode == 'god' else 'green' if mode == 'pro' else 'yellow'}]{mode.upper()}[/]")
-    info_table.add_row("LLM Provider", provider)
-
-    console.print(Panel(
-        info_table,
-        title=banner_text,
-        border_style="bright_blue",
-        padding=(1, 2),
-    ))
-    console.print(
-        "[dim]Commands: [bold]exit[/] quit • [bold]history[/] view past commands • "
-        "[bold]clear[/] reset memory • [bold]stats[/] show statistics[/]\n"
-    )
+commands:
+  omni setup                           choose an AI provider and enter your key
+  omni web                             open the dashboard in your browser
+  omni explain 'tar -xzf a.tgz'        explain a command
+  omni snip [list|save|run|rm]         reusable commands with {{placeholders}}
+  omni history [--search TEXT]         past commands
+  omni stats                           how many commands ran and succeeded
+  omni models                          models your provider offers
+  omni config [get|set] [NAME] [VALUE] settings
+  omni doctor                          check that everything works
+"""
 
 
-def print_history_table():
-    """Display command history as a Rich table."""
-    records = get_history(limit=15)
-    if not records:
-        console.print("[dim]No command history yet.[/]")
-        return
-
-    table = Table(
-        title="📜 Command History",
-        box=box.ROUNDED,
-        border_style="blue",
-        title_style="bold cyan",
-    )
-    table.add_column("#", style="dim", width=4)
-    table.add_column("Time", style="cyan", width=20)
-    table.add_column("Query", style="white", max_width=30)
-    table.add_column("Command", style="green", max_width=40)
-    table.add_column("Status", width=8)
-
-    for r in records:
-        status_icon = "✅" if r["status"] == "success" else "❌"
-        timestamp = r["timestamp"][:19].replace("T", " ")
-        table.add_row(
-            str(r["id"]),
-            timestamp,
-            r["query"][:30],
-            r["command"][:40],
-            status_icon,
-        )
-
-    console.print(table)
-
-
-def print_stats():
-    """Display command history statistics."""
-    stats = get_history_stats()
-    table = Table(title="📊 Statistics", box=box.ROUNDED, border_style="magenta")
-    table.add_column("Metric", style="bold")
-    table.add_column("Value", justify="right")
-    table.add_row("Total Commands", str(stats["total"]))
-    table.add_row("Successful", f"[green]{stats['success']}[/]")
-    table.add_row("Failed", f"[red]{stats['failed']}[/]")
-    if stats["total"] > 0:
-        rate = round(stats["success"] / stats["total"] * 100, 1)
-        table.add_row("Success Rate", f"[bold]{rate}%[/]")
-    console.print(table)
-
-
-def run_diagnostics(llm, user_query: str) -> str:
-    """Run a diagnostic command to gather system context."""
-    diagnostic_prompt = get_diagnostic_prompt(user_query)
-    msgs = [HumanMessage(content=diagnostic_prompt)]
-    diag_cmd = invoke_llm(llm, msgs)
-    diag_cmd = sanitize_command(diag_cmd)
-
-    if "SKIP" in diag_cmd or "sudo" in diag_cmd.lower() or len(diag_cmd) > 200:
-        return ""
-
-    console.print(f"  [dim]👁️  Scanning: {diag_cmd}[/]")
-    success, output = execute_command(diag_cmd, silent=True)
-    if success:
-        return output[:2000]
-    return ""
-
-
-def process_request(
-    llm, user_input: str, mode: str, distro_name: str, pkg_manager: str,
-    provider: str, memory: ConversationMemory, dry_run: bool = False
-):
-    """Process a single user request through the full pipeline."""
-    memory.add_user_message(user_input)
-
-    # Phase 1: Diagnostics
-    with console.status("[bold blue]Analyzing request...", spinner="dots"):
-        context_output = run_diagnostics(llm, user_input)
-
-        # Phase 2: Build prompt with conversation memory
-        context = memory.get_context_summary()
-        system_prompt = get_system_prompt(distro_name, pkg_manager, mode, context_output)
-        if context:
-            system_prompt += f"\n\n{context}"
-
-        msgs = [SystemMessage(content=system_prompt), HumanMessage(content=user_input)]
-        candidate_cmd = invoke_llm(llm, msgs)
-        candidate_cmd = sanitize_command(candidate_cmd)
-
-    # Safety checks
-    if "SAFE_MODE_ERROR" in candidate_cmd and mode != "god":
-        console.print(Panel(
-            "🛡️  This request was blocked for safety reasons.",
-            border_style="red",
-            title="Safe Mode",
-        ))
-        return
-
-    if is_blocked(candidate_cmd):
-        console.print(Panel(
-            f"🛡️  Blocked dangerous command: [red]{candidate_cmd}[/]",
-            border_style="red",
-            title="Security Block",
-        ))
-        return
-
-    memory.add_ai_message(candidate_cmd)
-
-    # God mode: auto-execute
-    if mode == "god" and not dry_run:
-        console.print(f"  [bold red]🔥 GOD MODE:[/] {candidate_cmd}")
-        logging.info(f"GOD MODE EXECUTING: {candidate_cmd}")
-        success, output = execute_command(candidate_cmd)
-        save_command(user_input, candidate_cmd, "success" if success else "failed", output, mode, provider)
-        return
-
-    # Review loop
-    while True:
-        console.print()
-        console.print(Panel(
-            Syntax(candidate_cmd, "bash", theme="monokai", line_numbers=False),
-            title="🤖 Suggested Command",
-            border_style="green",
-            padding=(0, 2),
-        ))
-
-        if needs_sudo_warning(candidate_cmd):
-            console.print("  [bold yellow]⚠️  This command requires elevated privileges[/]")
-
-        if dry_run:
-            console.print("  [dim italic]🏃 Dry-run mode — command will NOT be executed[/]")
-            save_command(user_input, candidate_cmd, "dry-run", "", mode, provider)
-            break
-
-        choice = Prompt.ask(
-            "  [bold]Action[/]",
-            choices=["e", "x", "s"],
-            default="e",
-            show_choices=False,
-        )
-
-        if choice == "x":
-            # Explain the command
-            with console.status("[bold blue]Explaining...", spinner="dots"):
-                explain_msgs = [
-                    SystemMessage(content=EXPLAIN_SYSTEM),
-                    HumanMessage(content=get_explain_prompt(candidate_cmd)),
-                ]
-                explanation = invoke_llm(llm, explain_msgs)
-
-            console.print()
-            console.print(Panel(
-                Markdown(explanation),
-                title="ℹ️  Explanation",
-                border_style="cyan",
-                padding=(1, 2),
-            ))
-            continue
-
-        elif choice == "e":
-            # Execute
-            logging.info(f"EXECUTING: {candidate_cmd}")
-            success, output = execute_command(candidate_cmd)
-
-            if success:
-                console.print("  [bold green]✅ Command executed successfully.[/]")
-                save_command(user_input, candidate_cmd, "success", output, mode, provider)
-                break
-            else:
-                save_command(user_input, candidate_cmd, "failed", output, mode, provider)
-                console.print()
-                console.print("  [bold yellow]🩹 Command failed. Auto-fixing...[/]")
-
-                with console.status("[bold yellow]Healing...", spinner="dots"):
-                    fix_msgs = [
-                        SystemMessage(content=get_system_prompt(distro_name, pkg_manager, mode)),
-                        HumanMessage(content=get_fix_prompt(candidate_cmd, output, distro_name)),
-                    ]
-                    candidate_cmd = invoke_llm(llm, fix_msgs)
-                    candidate_cmd = sanitize_command(candidate_cmd)
-
-                console.print("  [bold cyan]💡 New suggestion based on the error:[/]")
-                continue
-
-        elif choice == "s":
-            console.print("  [dim]Skipped.[/]")
-            break
-
-
-def main():
-    """Entry point for the OmniShell CLI."""
-    load_dotenv()
+def _parser() -> argparse.ArgumentParser:
+    from omnishell.llm import PROVIDERS
 
     parser = argparse.ArgumentParser(
-        description="OmniShell — Self-Healing AI Terminal Assistant",
+        prog="omni",
+        description="OmniShell: say what you need, review the command, run it.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "Examples:\n"
-            "  omni                           Interactive mode\n"
-            '  omni "update my system"        Single command mode\n'
-            "  omni --mode newbie             Beginner-friendly mode\n"
-            "  omni --provider ollama         Use local Ollama LLM\n"
-            "  omni --dry-run                 Preview without executing\n"
-        ),
+        epilog=HELP,
     )
-    parser.add_argument("query", nargs="?", help="Run a single command and exit")
-    parser.add_argument(
-        "--mode", choices=["newbie", "pro", "god"], default="pro",
-        help="Safety level (default: pro)",
-    )
-    parser.add_argument(
-        "--provider", choices=PROVIDERS, default=None,
-        help=f"LLM provider (default: env OMNISHELL_PROVIDER or groq)",
-    )
-    parser.add_argument(
-        "--model", default=None,
-        help="Override the LLM model name",
-    )
-    parser.add_argument(
-        "--dry-run", action="store_true",
-        help="Show commands without executing them",
-    )
-    parser.add_argument(
-        "--version", action="version", version=f"OmniShell v{__version__}",
-    )
+    parser.add_argument("query", nargs="*", help="a request in plain words, or one of the commands below")
+    parser.add_argument("--mode", choices=MODES, help="newbie explains more, god runs without asking")
+    parser.add_argument("--provider", choices=list(PROVIDERS), help="AI provider for this run")
+    parser.add_argument("--model", help="model for this run")
+    parser.add_argument("--dry-run", action="store_true", help="show commands without running them")
+    parser.add_argument("--version", action="version", version=f"OmniShell {__version__}")
+    return parser
 
-    args = parser.parse_args()
 
-    # Setup
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     setup_logging()
-    provider = args.provider or os.getenv("OMNISHELL_PROVIDER", "groq")
-
     try:
-        llm = get_llm(provider=provider, model=args.model)
-    except ValueError as e:
-        console.print(f"[bold red]❌ {e}[/]")
-        sys.exit(1)
+        return _dispatch(argv)
+    except (KeyboardInterrupt, EOFError):  # Ctrl+C, or Ctrl+D at a question
+        print()
+        return 130
+    except BrokenPipeError:  # `omni history | head`
+        sys.stdout = None  # type: ignore[assignment]
+        return 0
 
-    distro_name, pkg_manager = detect_system_info()
-    memory = ConversationMemory()
 
-    # Single command mode or special commands
-    if args.query:
-        if args.query.lower() == "web":
-            web_script = os.path.join(os.path.dirname(__file__), "web.py")
-            console.print("[bold cyan]🚀 Starting OmniShell Web Dashboard...[/]")
-            os.system(f"streamlit run {web_script}")
-            return
+def _dispatch(argv: list[str]) -> int:
+    from omnishell import commands
 
-        process_request(llm, args.query, args.mode, distro_name, pkg_manager, provider, memory, args.dry_run)
-        return
+    # A word is a subcommand only if what follows fits it, so that requests such as
+    # "history of linux" or "setup docker" still reach the assistant.
+    if argv and argv[0] in commands.COMMANDS:
+        handled = commands.run(argv[0], argv[1:])
+        if handled is not None:
+            return handled
 
-    # Interactive mode
-    print_banner(distro_name, pkg_manager, args.mode, provider)
+    # Everything after the first plain word belongs to the request, dashes included.
+    split = _first_plain_word(argv)
+    args = _parser().parse_args(argv[:split])
+    words = argv[split:]
+    if "--dry-run" in words:
+        args.dry_run = True
+        words = [w for w in words if w != "--dry-run"]
+    return _assist(args, " ".join(words))
 
-    while True:
-        try:
-            user_input = Prompt.ask("[bold cyan]USER[/]")
-            cmd = user_input.strip().lower()
 
-            if cmd in ("exit", "quit", "q"):
-                console.print("[dim]👋 Goodbye![/]")
-                break
-            if not user_input.strip():
-                continue
-            if cmd == "history":
-                print_history_table()
-                continue
-            if cmd == "stats":
-                print_stats()
-                continue
-            if cmd == "clear":
-                memory.clear()
-                console.print("[dim]🧹 Conversation memory cleared.[/]")
-                continue
-            if cmd == "clear history":
-                clear_history()
-                console.print("[dim]🧹 Command history cleared.[/]")
-                continue
+def _first_plain_word(argv: list[str]) -> int:
+    i = 0
+    while i < len(argv):
+        if not argv[i].startswith("-"):
+            return i
+        if argv[i] == "--":
+            return i + 1
+        i += 2 if argv[i] in ("--mode", "--provider", "--model") else 1
+    return len(argv)
 
-            process_request(
-                llm, user_input, args.mode, distro_name, pkg_manager,
-                provider, memory, args.dry_run,
-            )
 
-        except KeyboardInterrupt:
-            console.print("\n[dim]👋 Goodbye![/]")
-            break
-        except Exception as e:
-            console.print(f"[bold red]❌ Error: {e}[/]")
-            logger.error(f"Unhandled error: {e}", exc_info=True)
+def _assist(args: argparse.Namespace, text: str) -> int:
+    from omnishell import platforms, ui
+    from omnishell.engine import Engine
+    from omnishell.session import Session
+    from omnishell.store import Store
+
+    config = Config()
+    config.override(provider=args.provider, mode=args.mode)
+    config.model_override = args.model
+    platform = platforms.detect(config.settings.shell)
+    session = Session(config, platform, Store(config.dir / "history.db"), Engine(config, platform), args.dry_run)
+
+    attachment = ""
+    if not sys.stdin.isatty():
+        attachment = _read_piped_input()
+        session.interactive = _reopen_terminal() if text else False
+    if text or attachment.strip():
+        return session.request(text or "Explain this, and point out any problems.", attachment)
+    if not sys.stdin.isatty():
+        ui.error("Say what you need, for example: omni how much disk space do I have")
+        return 2
+
+    from omnishell.repl import repl
+
+    return repl(session)
+
+
+def _read_piped_input(limit: int = 5_000_000) -> str:
+    """Text piped in, if any. Never waits on an input nobody is writing to."""
+    if sys.platform != "win32":
+        import select
+        import stat
+
+        mode = os.fstat(sys.stdin.fileno()).st_mode
+        # Cron jobs and editors may leave an open pipe or socket with no data.
+        if not stat.S_ISREG(mode) and not stat.S_ISFIFO(mode) and not select.select([sys.stdin], [], [], 0)[0]:
+            return ""
+    return sys.stdin.buffer.read(limit).decode("utf-8", errors="replace")
+
+
+def _reopen_terminal() -> bool:
+    """After reading piped input, take answers from the keyboard again."""
+    if not sys.stdout.isatty():
+        return False
+    try:
+        terminal = open("CONIN$" if sys.platform == "win32" else "/dev/tty")  # noqa: SIM115
+        os.dup2(terminal.fileno(), 0)
+        sys.stdin = open(0, closefd=False)  # noqa: SIM115
+        return sys.stdin.isatty()
+    except OSError:
+        return False
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

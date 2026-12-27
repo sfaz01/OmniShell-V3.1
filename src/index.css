@@ -1,59 +1,138 @@
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/martian-mono';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  :root {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 240 4.9% 83.9%;
-    --radius: 0.75rem;
-  }
+:root {
+  color-scheme: light;
+  --ground: 228 236 235;
+  --surface: 250 252 251;
+  --sunken: 216 227 226;
+  --rule: 190 207 206;
+  --ink: 14 42 48;
+  --soft: 72 99 104;
+  --petrol: 13 84 97;
+  --on-petrol: 255 255 255;
+  --marigold: 240 172 46;
+  --go: 23 118 74;
+  --warn: 146 86 0;
+  --stop: 184 42 38;
+  --chart: 0 122 156;
+  --console: 18 47 54;
+  --console-ink: 221 234 232;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: 15 37 43;
+  --surface: 22 51 57;
+  --sunken: 11 29 34;
+  --rule: 46 80 87;
+  --ink: 229 239 237;
+  --soft: 156 183 185;
+  --petrol: 243 182 66;
+  --on-petrol: 21 34 36;
+  --marigold: 243 182 66;
+  --go: 98 205 150;
+  --warn: 244 188 92;
+  --stop: 255 138 125;
+  --chart: 21 163 196;
+  --console: 9 24 28;
+  --console-ink: 221 234 232;
 }
 
 @layer base {
-  * {
-    @apply border-border;
+  html,
+  body,
+  #root {
+    height: 100%;
   }
   body {
-    @apply bg-background text-foreground antialiased selection:bg-primary selection:text-primary-foreground;
+    @apply bg-ground font-sans text-ink antialiased;
   }
-  
-  .glass {
-    @apply bg-black/40 backdrop-blur-xl border border-white/10;
+  ::selection {
+    @apply bg-marigold/40;
+  }
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-petrol;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
 }
 
-/* Animations */
-@keyframes float {
-  0% { transform: translateY(0px); }
-  50% { transform: translateY(-20px); }
-  100% { transform: translateY(0px); }
-}
-.animate-float {
-  animation: float 6s ease-in-out infinite;
+@layer components {
+  .field {
+    @apply w-full rounded-md border border-rule bg-surface px-3 py-2 text-ink placeholder:text-soft/80;
+  }
+  .prose-answer > * + * {
+    @apply mt-3;
+  }
+  .prose-answer h1,
+  .prose-answer h2,
+  .prose-answer h3 {
+    @apply mt-5 text-lg font-semibold;
+  }
+  .prose-answer ul {
+    @apply list-disc pl-5;
+  }
+  .prose-answer ol {
+    @apply list-decimal pl-5;
+  }
+  .prose-answer li + li {
+    @apply mt-1;
+  }
+  .prose-answer a {
+    @apply underline decoration-marigold decoration-2 underline-offset-2;
+  }
+  .prose-answer code {
+    @apply rounded bg-sunken px-1 py-0.5 font-mono text-[0.85em];
+  }
+  .prose-answer pre {
+    @apply overflow-x-auto rounded-md bg-console p-3 text-code text-console-ink;
+  }
+  .prose-answer pre code {
+    @apply bg-transparent p-0;
+  }
+  .prose-answer table {
+    @apply block w-full overflow-x-auto text-sm;
+  }
+  .prose-answer th,
+  .prose-answer td {
+    @apply border-b border-rule py-1.5 pr-5 text-left;
+  }
 }
 
-@keyframes pulse-glow {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.8; transform: scale(1.05); }
+/* A step that is running sends a pulse along the line. */
+@keyframes travel {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(2.4);
+    opacity: 0;
+  }
 }
-.animate-pulse-glow {
-  animation: pulse-glow 3s ease-in-out infinite;
+.travel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgb(var(--marigold));
+  animation: travel 1.4s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

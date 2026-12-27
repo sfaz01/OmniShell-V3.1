@@ -1,69 +1,55 @@
 """
-Conversational memory — maintains context across multiple requests in a session.
+Conversation memory: what was said and done earlier in a session.
+
+    USER > install nginx
+    AI   > sudo pacman -S nginx
+    USER > now enable and start it      ("it" is nginx)
 """
 
-from langchain_core.messages import HumanMessage, AIMessage
+from __future__ import annotations
 
-# Maximum number of message pairs to keep in memory to avoid token overflow
-MAX_MEMORY_PAIRS = 10
+from omnishell.redact import clip
+
+MAX_MESSAGES = 24
+MAX_CHARS = 24_000
 
 
 class ConversationMemory:
-    """
-    Manages conversation history for contextual multi-turn interactions.
-    
-    Example:
-        USER > install nginx
-        AI   > sudo pacman -S nginx
-        USER > now enable and start it
-        AI   > sudo systemctl enable --now nginx  (knows "it" = nginx)
-    """
+    def __init__(self) -> None:
+        self._messages: list[dict[str, str]] = []
 
-    def __init__(self, max_pairs: int = MAX_MEMORY_PAIRS):
-        self._history: list = []
-        self._max_pairs = max_pairs
+    def add_user(self, content: str) -> None:
+        self._add("user", content)
 
-    def add_user_message(self, content: str) -> None:
-        """Record a user query."""
-        self._history.append(HumanMessage(content=content))
-        self._trim()
+    def add_assistant(self, content: str) -> None:
+        self._add("assistant", content)
 
-    def add_ai_message(self, content: str) -> None:
-        """Record an AI response."""
-        self._history.append(AIMessage(content=content))
-        self._trim()
+    def add_result(self, command: str, exit_code: int, output: str) -> None:
+        """Record what happened when a command ran, so follow-up questions can refer to it."""
+        outcome = "succeeded" if exit_code == 0 else f"failed with exit code {exit_code}"
+        self._add("user", f"[OmniShell ran this command: {command}\nIt {outcome}. Output:\n{clip(output, 3000)}]")
 
-    def get_messages(self) -> list:
-        """Return the conversation history as LangChain message objects."""
-        return list(self._history)
-
-    def get_context_summary(self) -> str:
-        """
-        Return a text summary of recent conversation for injection into prompts.
-        Useful when you want context without passing full message objects.
-        """
-        if not self._history:
-            return ""
-        
-        lines = []
-        for msg in self._history[-6:]:  # Last 3 exchanges
-            role = "User" if isinstance(msg, HumanMessage) else "AI"
-            lines.append(f"{role}: {msg.content}")
-        
-        return "RECENT CONVERSATION:\n" + "\n".join(lines)
+    def messages(self) -> list[dict[str, str]]:
+        """History with strictly alternating roles, starting with the user."""
+        merged: list[dict[str, str]] = []
+        for message in self._messages:
+            if merged and merged[-1]["role"] == message["role"]:
+                merged[-1]["content"] += "\n\n" + message["content"]
+            else:
+                merged.append(dict(message))
+        while merged and merged[0]["role"] != "user":
+            merged.pop(0)
+        return merged
 
     def clear(self) -> None:
-        """Reset conversation memory."""
-        self._history.clear()
+        self._messages.clear()
 
-    def _trim(self) -> None:
-        """Keep only the last N message pairs to prevent token overflow."""
-        max_messages = self._max_pairs * 2
-        if len(self._history) > max_messages:
-            self._history = self._history[-max_messages:]
+    def _add(self, role: str, content: str) -> None:
+        self._messages.append({"role": role, "content": content})
+        while len(self._messages) > 1 and (
+            len(self._messages) > MAX_MESSAGES or sum(len(m["content"]) for m in self._messages) > MAX_CHARS
+        ):
+            self._messages.pop(0)
 
     def __len__(self) -> int:
-        return len(self._history)
-
-    def __bool__(self) -> bool:
-        return len(self._history) > 0
+        return len(self._messages)
