@@ -12,6 +12,9 @@ import psutil
 # Filesystems that are not disks a person would recognise.
 _VIRTUAL = {"squashfs", "tmpfs", "devtmpfs", "overlay", "proc", "sysfs", "devfs", "autofs", "ramfs", "iso9660"}
 
+MIN_DISK = 1_000_000_000
+"""Smaller partitions are firmware and recovery areas, not places people keep files."""
+
 
 def _disks() -> list[dict[str, Any]]:
     disks, seen = [], set()
@@ -24,13 +27,13 @@ def _disks() -> list[dict[str, Any]]:
             usage = psutil.disk_usage(part.mountpoint)
         except OSError:  # an empty card reader or DVD drive on Windows
             continue
-        if usage.total:
+        if usage.total >= MIN_DISK:
             seen.add(part.device)
             disks.append(
                 {"mount": part.mountpoint, "total": usage.total, "used": usage.used, "free": usage.free,
                  "percent": usage.percent}
             )  # fmt: skip
-    if not disks:  # containers have no partitions
+    if not disks:  # containers may have no partitions of their own
         usage = psutil.disk_usage(os.path.abspath(os.sep))
         disks.append(
             {"mount": os.path.abspath(os.sep), "total": usage.total, "used": usage.used, "free": usage.free,

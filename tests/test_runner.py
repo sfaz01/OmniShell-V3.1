@@ -56,6 +56,17 @@ def test_failure_is_readable(shell, tmp_path):
     assert "CLIXML" not in result.output
 
 
+def test_syntax_error_is_readable(shell, tmp_path):
+    result = run_quiet(by_family(shell, "echo (", "echo ("), shell, str(tmp_path))
+    assert not result.ok and result.output.strip()
+    assert "CLIXML" not in result.output
+
+
+def test_quotes_and_lines_survive(shell, tmp_path):
+    result = run_quiet("echo 'a \"b\" {c}'\necho \"d 'e'\"", shell, str(tmp_path))
+    assert plain_text(result.output).split("\n")[:2] == ['a "b" {c}', "d 'e'"]
+
+
 def test_unknown_command_fails(shell, tmp_path):
     result = run_quiet("no-such-command-xyz", shell, str(tmp_path))
     assert not result.ok

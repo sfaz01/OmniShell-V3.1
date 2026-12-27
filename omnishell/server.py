@@ -476,6 +476,7 @@ def _listen(port: int) -> socket.socket:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("127.0.0.1", candidate))
+            sock.listen(128)  # the link works from the moment it is printed
             return sock
         except OSError:
             sock.close()

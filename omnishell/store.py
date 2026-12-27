@@ -62,8 +62,13 @@ class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
         with self._connect() as db:
-            db.execute("PRAGMA journal_mode = WAL")
-            self._migrate(db)
+            if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                try:
+                    db.execute("PRAGMA journal_mode = WAL")
+                except sqlite3.OperationalError:
+                    pass  # another process is switching it at this moment
+            if db.execute("PRAGMA user_version").fetchone()[0] < len(MIGRATIONS):
+                self._migrate(db)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

@@ -1,32 +1,14 @@
 {
-  "name": "OmniShell Dev",
-  "image": "mcr.microsoft.com/devcontainers/python:1-3.11-bookworm",
+  "name": "OmniShell",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.13-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
   "customizations": {
-    "codespaces": {
-      "openFiles": [
-        "README.md",
-        "omnishell/cli.py"
-      ]
-    },
+    "codespaces": { "openFiles": ["README.md"] },
     "vscode": {
-      "settings": {},
-      "extensions": [
-        "ms-python.python",
-        "ms-python.vscode-pylance"
-      ]
+      "extensions": ["ms-python.python", "charliermarsh.ruff", "dbaeumer.vscode-eslint", "bradlc.vscode-tailwindcss"]
     }
   },
-  "updateContentCommand": "pip3 install --user -e '.[all]' && echo '✅ OmniShell installed'",
-  "postAttachCommand": {
-    "server": "streamlit run omnishell/web.py --server.enableCORS false --server.enableXsrfProtection false"
-  },
-  "portsAttributes": {
-    "8501": {
-      "label": "OmniShell Web",
-      "onAutoForward": "openPreview"
-    }
-  },
-  "forwardPorts": [
-    8501
-  ]
+  "updateContentCommand": "pip install -e '.[dev]' && npm ci"
 }

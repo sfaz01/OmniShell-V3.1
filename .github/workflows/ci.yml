@@ -34,3 +34,110 @@ jobs:
       - run: ruff format --check omnishell tests
       - run: pytest -q
       - run: omni doctor --offline
+
+  ui:
+    name: Dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:site
+      - run: npm run build
+      - name: The committed dashboard matches its source
+        run: |
+          git add -N omnishell/webui
+          git diff --exit-code --stat omnishell/webui || {
+            echo "::error::Run 'npm run build' and commit omnishell/webui"
+            exit 1
+          }
+
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: Linux, os: ubuntu-22.04 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install ".[build]"
+      - run: pyinstaller --noconfirm packaging/omnishell.spec
+      - run: python packaging/smoke.py dist/omni/omni
+
+      - name: Build the installer
+        if: runner.os == 'Windows'
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+            $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          $version = python -c "import omnishell; print(omnishell.__version__)"
+          iscc "/DVersion=$version" packaging\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive dist\omni dist\OmniShell-windows-x64.zip
+
+      - name: Install, use and uninstall it
+        if: runner.os == 'Windows'
+        run: |
+          $before = [Environment]::GetEnvironmentVariable('Path', 'User')
+          Start-Process -Wait dist\OmniShell-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+          $omni = (Get-Command omni).Source
+          Write-Output "Installed at $omni"
+          python packaging\smoke.py $omni
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $folder = Split-Path $omni
+          Start-Process -Wait "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES'
+          Start-Sleep 3
+          if (Test-Path $omni) { throw 'The uninstaller left omni.exe behind' }
+          $after = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($after -ne $before) { throw "PATH was not restored: '$before' became '$after'" }
+
+      - name: Pack for Linux
+        if: runner.os == 'Linux'
+        run: |
+          tar -czf dist/OmniShell-linux-x64.tar.gz -C dist omni
+          python -m build --wheel
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OmniShell-${{ matrix.name }}
+          path: |
+            dist/OmniShell-*
+            dist/*.whl
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, ui, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: The tag matches the version in the code
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^__version__ = "\(.*\)"/\1/p' omnishell/__init__.py)"
+      - run: |
+          (cd files && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" files/* --title "OmniShell ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

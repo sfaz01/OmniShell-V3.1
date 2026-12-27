@@ -11,7 +11,6 @@ Both report the directory the command finished in, so ``cd`` carries over.
 
 from __future__ import annotations
 
-import base64
 import codecs
 import logging
 import os
@@ -45,6 +44,7 @@ IS_WINDOWS = sys.platform == "win32"
 MAX_CAPTURE = 2_000_000
 """Characters of output kept in memory per command. The newest output wins."""
 CWD_VARIABLE = "OMNISHELL_CWD_FILE"
+SCRIPT_VARIABLE = "OMNISHELL_SCRIPT"
 
 # Programs that draw on the whole screen. On Windows, where there is no pseudo-terminal
 # to copy output from, they get the real console and their output is not captured.
@@ -113,18 +113,22 @@ exit 1
 """
 
 
-def build_argv(command: str, platform: Platform) -> list[str]:
+# The script travels in an environment variable. As an encoded argument it would make
+# Windows PowerShell 5.1 print errors as XML, and as a plain one its quotes would be lost.
+_POWERSHELL_LOADER = (
+    f"$omniScript = $env:{SCRIPT_VARIABLE}; $env:{SCRIPT_VARIABLE} = $null; . ([ScriptBlock]::Create($omniScript))"
+)
+
+
+def build_command(command: str, platform: Platform, cwd_file: str) -> tuple[list[str], dict[str, str]]:
+    """The process to start for ``command``, and the environment variables it needs."""
+    env = {CWD_VARIABLE: cwd_file}
     if platform.family == "powershell":
-        script = _POWERSHELL_TEMPLATE.format(command=command, variable=CWD_VARIABLE)
-        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-        # Without an explicit text format, PowerShell writes redirected errors as XML.
-        return [
-            platform.shell_path, "-NoLogo", "-NoProfile",
-            "-OutputFormat", "Text", "-EncodedCommand", encoded,
-        ]  # fmt: skip
+        env[SCRIPT_VARIABLE] = _POWERSHELL_TEMPLATE.format(command=command, variable=CWD_VARIABLE)
+        return [platform.shell_path, "-NoLogo", "-NoProfile", "-Command", _POWERSHELL_LOADER], env
     # The trap runs even when the command calls `exit` itself.
     prelude = f"trap 'pwd > \"${CWD_VARIABLE}\"' EXIT\n"
-    return [platform.shell_path, "-c", prelude + command]
+    return [platform.shell_path, "-c", prelude + command], env
 
 
 class _CwdFile:
@@ -144,9 +148,8 @@ class _CwdFile:
         return value if value and os.path.isdir(value) else self.fallback
 
 
-def _environment(cwd_file: _CwdFile) -> dict[str, str]:
-    env = dict(os.environ)
-    env[CWD_VARIABLE] = cwd_file.path
+def _environment(extra: dict[str, str]) -> dict[str, str]:
+    env = {**os.environ, **extra}
     if getattr(sys, "frozen", False):
         # The packaged app points the loader at its own libraries. Programs we start
         # must use the system's.
@@ -186,7 +189,8 @@ class Run:
         self._master: int | None = None
         self._cwd_file = _CwdFile(cwd)
 
-        argv, env = build_argv(command, platform), _environment(self._cwd_file)
+        argv, extra = build_command(command, platform, self._cwd_file.path)
+        env = _environment(extra)
         try:
             if IS_WINDOWS:
                 self._process = subprocess.Popen(
@@ -420,7 +424,8 @@ class _Capture:
 def run_foreground(command: str, platform: Platform, cwd: str) -> Result:
     """Run attached to the user's terminal and return a copy of the output."""
     cwd_file = _CwdFile(cwd)
-    argv, env = build_argv(command, platform), _environment(cwd_file)
+    argv, extra = build_command(command, platform, cwd_file.path)
+    env = _environment(extra)
     capture = _Capture()
     captured = True
     started = time.time()
