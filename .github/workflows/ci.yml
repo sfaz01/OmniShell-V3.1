@@ -96,12 +96,14 @@ jobs:
         run: |
           $before = [Environment]::GetEnvironmentVariable('Path', 'User')
           Start-Process -Wait dist\OmniShell-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
-          $env:Path += ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-          $omni = (Get-Command omni).Source
+          # Look only where the installer added to PATH: pip has put another omni on this machine.
+          $folder = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
+            Where-Object { $_ -and (Test-Path "$_\omni.exe") } | Select-Object -First 1
+          if (-not $folder) { throw 'The installer did not put omni on PATH' }
+          $omni = "$folder\omni.exe"
           Write-Output "Installed at $omni"
           python packaging\smoke.py $omni
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $folder = Split-Path $omni
           Start-Process -Wait "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES'
           Start-Sleep 3
           if (Test-Path $omni) { throw 'The uninstaller left omni.exe behind' }
