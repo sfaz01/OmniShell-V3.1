@@ -113,7 +113,7 @@ For live reload, run `omni web --no-browser` and `npm run dev`, then open `http:
 | `server.py` | Dashboard API |
 | `store.py` | SQLite history and snippets, with migrations |
 
-To publish a release, set `__version__` in `omnishell/__init__.py` and push a matching tag such as `v4.0.0`. CI builds the installer and attaches it.
+To publish a release, set `__version__` in `omnishell/__init__.py` on `main`. Then open the Actions tab, choose **Publish release** and click **Run workflow**. It runs every check, builds the installer and creates the tag and the release.
 
 ## License
 

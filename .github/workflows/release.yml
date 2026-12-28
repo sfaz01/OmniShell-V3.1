@@ -1,0 +1,60 @@
+# Publishes the version in omnishell/__init__.py. In the Actions tab, choose "Publish
+# release" and "Run workflow". Pushing a matching tag such as v4.0.0 does the same.
+name: Publish release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(sed -n 's/^__version__ = "\(.*\)"/\1/p' omnishell/__init__.py)"
+          case "$GITHUB_REF" in
+            refs/heads/main | "refs/tags/$tag") ;;
+            *) echo "::error::Publish from main, or from a tag named $tag"; exit 1 ;;
+          esac
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::$tag is already published. Raise __version__ in omnishell/__init__.py first"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          (cd files && sha256sum * > SHA256SUMS.txt)
+          gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "OmniShell ${TAG#v}" --generate-notes
